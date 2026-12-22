@@ -14,6 +14,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.gizmos.TextGizmo;
@@ -79,6 +80,24 @@ public class PathMaker implements ClientModInitializer {
     private static List<Row> rows = List.of();
     private static final Map<Long, BlockPos> heights = new HashMap<>();
 
+    /** 현대 무드: 고정 폭, 중심과 테두리를 또렷하게 나눔 */
+    private static final Set<String> MODERN = Set.of("city", "road", "park", "terrace", "neon");
+    /** 가운데 점선: period 블록마다 on 블록 */
+    record Line(Block block, int period, int on) {}
+    private static final Map<String, Line> LINES = new HashMap<>();
+    private static final Map<String, Block> LAMPS = new HashMap<>();
+
+    /** 버전마다 Blocks 상수 이름이 달라질 수 있어 ID 로 가져옴 */
+    private static Block block(String id) {
+        return BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(id));
+    }
+
+    private static void modern(String id, String label, double width, double wobble,
+                               Block center, Block edge, List<Block> deco, int chance, Block post, int every) {
+        mood(id, new Mood(label, width, wobble, List.of(mix(center, 100, 0), mix(edge, 0, 100)),
+                deco, chance, post, every));
+    }
+
     static void mood(String id, Mood m) { MOODS.put(id, m); }
     static Mix mix(Block b, int core, int edge) { return new Mix(b, core, edge); }
     static void look(Block b, int color, String name) { LOOKS.put(b, new Look(color, name)); }
@@ -117,16 +136,13 @@ public class PathMaker implements ClientModInitializer {
         look(Blocks.LANTERN, 0xFFD050, "랜턴");
 
         mood("forest", new Mood("숲속 오솔길", 2.4, 3.0, List.of(
-                mix(Blocks.DIRT_PATH, 80, 15), mix(Blocks.COARSE_DIRT, 12, 35),
-                mix(Blocks.ROOTED_DIRT, 8, 20), mix(Blocks.MOSS_BLOCK, 0, 30)),
+                mix(Blocks.DIRT_PATH, 100, 25), mix(Blocks.COARSE_DIRT, 0, 30), mix(Blocks.ROOTED_DIRT, 0, 20), mix(Blocks.MOSS_BLOCK, 0, 25)),
                 List.of(Blocks.FERN, Blocks.SHORT_GRASS, Blocks.MOSS_CARPET), 18, Blocks.OAK_FENCE, 0));
         mood("village", new Mood("아늑한 마을길", 3.2, 1.5, List.of(
-                mix(Blocks.DIRT_PATH, 75, 25), mix(Blocks.GRAVEL, 20, 30),
-                mix(Blocks.COBBLESTONE, 5, 45)),
+                mix(Blocks.DIRT_PATH, 100, 35), mix(Blocks.GRAVEL, 0, 30), mix(Blocks.COBBLESTONE, 0, 35)),
                 List.of(Blocks.SHORT_GRASS, Blocks.DANDELION, Blocks.POPPY), 9, Blocks.OAK_FENCE, 9));
         mood("cherry", new Mood("벚꽃 산책로", 2.8, 2.5, List.of(
-                mix(Blocks.DIRT_PATH, 80, 30), mix(Blocks.PACKED_MUD, 15, 30),
-                mix(Blocks.COARSE_DIRT, 5, 40)),
+                mix(Blocks.DIRT_PATH, 100, 40), mix(Blocks.PACKED_MUD, 0, 30), mix(Blocks.COARSE_DIRT, 0, 30)),
                 List.of(Blocks.PINK_PETALS, Blocks.PINK_PETALS, Blocks.SHORT_GRASS), 35, Blocks.OAK_FENCE, 11));
         mood("ruins", new Mood("이끼 낀 폐허길", 3.0, 2.0, List.of(
                 mix(Blocks.CRACKED_STONE_BRICKS, 40, 10), mix(Blocks.ANDESITE, 30, 15),
@@ -134,13 +150,49 @@ public class PathMaker implements ClientModInitializer {
                 mix(Blocks.MOSS_BLOCK, 0, 30)),
                 List.of(Blocks.MOSS_CARPET, Blocks.SHORT_GRASS), 16, Blocks.COBBLESTONE_WALL, 7));
         mood("desert", new Mood("사막 교역로", 3.0, 2.2, List.of(
-                mix(Blocks.SMOOTH_SANDSTONE, 55, 10), mix(Blocks.SANDSTONE, 30, 60),
-                mix(Blocks.PACKED_MUD, 15, 30)),
+                mix(Blocks.SMOOTH_SANDSTONE, 100, 15), mix(Blocks.SANDSTONE, 0, 55), mix(Blocks.PACKED_MUD, 0, 30)),
                 List.of(Blocks.DEAD_BUSH), 6, Blocks.SANDSTONE_WALL, 12));
         mood("snow", new Mood("설원의 밤길", 2.6, 2.0, List.of(
-                mix(Blocks.DIRT_PATH, 70, 15), mix(Blocks.GRAVEL, 20, 35),
-                mix(Blocks.COARSE_DIRT, 10, 50)),
+                mix(Blocks.DIRT_PATH, 100, 25), mix(Blocks.GRAVEL, 0, 30), mix(Blocks.COARSE_DIRT, 0, 45)),
                 List.of(Blocks.SNOW), 14, Blocks.SPRUCE_FENCE, 8));
+
+        Block smoothStone = block("smooth_stone"), andesite = block("polished_andesite");
+        Block gray = block("gray_concrete"), lightGray = block("light_gray_concrete");
+        Block yellow = block("yellow_concrete"), black = block("black_concrete");
+        Block bricks = block("stone_bricks"), quartz = block("smooth_quartz"), quartzBricks = block("quartz_bricks");
+        Block blackstone = block("polished_blackstone"), seaLantern = block("sea_lantern");
+        Block soulLantern = block("soul_lantern"), ironBars = block("iron_bars"), azalea = block("azalea");
+        Block darkWall = block("polished_blackstone_wall"), birchFence = block("birch_fence");
+
+        look(smoothStone, 0xFFFFFF, "매끈한돌");
+        look(andesite, 0x3D6BFF, "안산암광택");
+        look(gray, 0x9A9A9A, "회색콘크");
+        look(lightGray, 0xFFFFFF, "연회색콘크");
+        look(yellow, 0xFFD23F, "노랑콘크");
+        look(black, 0xB04CFF, "검정콘크");
+        look(bricks, 0x3D6BFF, "석재벽돌");
+        look(quartz, 0xFFFFFF, "매끈석영");
+        look(quartzBricks, 0xFF5FA2, "석영벽돌");
+        look(blackstone, 0xFF3B3B, "광택흑암");
+        look(seaLantern, 0x2EE6D6, "바다랜턴");
+        look(soulLantern, 0x00D5C0, "영혼랜턴");
+        look(ironBars, 0xC8C8C8, "철창");
+        look(azalea, 0x4CE03A, "진달래");
+        look(darkWall, 0x8060A0, "흑암담");
+        look(birchFence, 0xE6D58A, "자작울타리");
+
+        List<Block> none = List.of(Blocks.SHORT_GRASS);  // decoChance 0 이면 안 놓임
+        modern("city", "도심 보도", 3, 0, smoothStone, andesite, none, 0, ironBars, 8);
+        modern("road", "아스팔트 도로", 5, 0, gray, lightGray, none, 0, darkWall, 14);
+        modern("park", "공원 산책로", 3, 2.0, lightGray, bricks,
+                List.of(Blocks.SHORT_GRASS, Blocks.POPPY, Blocks.DANDELION), 14, block("spruce_fence"), 10);
+        modern("terrace", "화이트 테라스", 3, 0, quartz, quartzBricks, List.of(azalea), 8, birchFence, 8);
+        modern("neon", "네온 야경길", 3, 0, blackstone, black, none, 0, darkWall, 7);
+        LINES.put("road", new Line(yellow, 4, 2));
+        LINES.put("neon", new Line(seaLantern, 5, 1));
+        LAMPS.put("city", seaLantern);
+        LAMPS.put("road", seaLantern);
+        LAMPS.put("neon", soulLantern);
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> {
             var mood = ClientCommands.literal("mood");
@@ -534,14 +586,15 @@ public class PathMaker implements ClientModInitializer {
             double cz = here[1] + nz * off;
             // 직접 지정한 폭은 그대로 지키고, 자동일 때만 넓어졌다 좁아졌다 함
             double r = customWidth > 0 ? customWidth / 2.0
+                    : MODERN.contains(moodId) ? m.width() / 2
                     : Math.max(1.05, m.width() / 2 + (noise(d / 5, 13) - 0.5) * 1.1);
             if (customWidth == 1) {
                 // 중심선이 지나는 칸만. 대각선으로 넘어가면 사이 칸을 하나 채움
                 int x = (int) Math.floor(cx), z = (int) Math.floor(cz);
                 if (i > 0 && x != lastX && z != lastZ) {
-                    cells.put(BlockPos.asLong(x, 0, lastZ), new double[]{x, lastZ, 0});
+                    cells.put(BlockPos.asLong(x, 0, lastZ), new double[]{x, lastZ, 0, d});
                 }
-                cells.put(BlockPos.asLong(x, 0, z), new double[]{x, z, 0});
+                cells.put(BlockPos.asLong(x, 0, z), new double[]{x, z, 0, d});
                 lastX = x;
                 lastZ = z;
             } else {
@@ -552,12 +605,15 @@ public class PathMaker implements ClientModInitializer {
                     for (int z = (int) Math.floor(mz - r - 1); z <= mz + r + 1; z++) {
                         double dist = Math.hypot(x + 0.5 - mx, z + 0.5 - mz);
                         // 자동 폭일 때만 가장자리를 살짝 들쭉날쭉하게
-                        double jitter = customWidth > 0 ? 0 : (rand(x, z, 3) - 0.5) * 0.6;
+                        double jitter = customWidth > 0 || MODERN.contains(moodId) ? 0 : (rand(x, z, 3) - 0.5) * 0.6;
                         if (dist + jitter > r) continue;
                         long key = BlockPos.asLong(x, 0, z);
                         double[] cell = cells.get(key);
-                        if (cell == null) cells.put(key, new double[]{x, z, dist / r});
-                        else cell[2] = Math.min(cell[2], dist / r);
+                        if (cell == null) cells.put(key, new double[]{x, z, dist / r, d});
+                        else if (dist / r < cell[2]) {
+                            cell[2] = dist / r;
+                            cell[3] = d;
+                        }
                     }
                 }
             }
@@ -590,7 +646,10 @@ public class PathMaker implements ClientModInitializer {
                 continue;
             }
             // 한가운데는 밟혀서 다져진 재료, 가장자리는 자연이 섞인 재료
-            double k = smooth((c[2] - 0.25) / 0.7);
+            // ruins 는 원래대로 전체가 섞이고, 나머지는 중심부(35% 이내)가 길 블록만
+            double k = MODERN.contains(moodId) ? (c[2] > 0.6 ? 1 : 0)
+                    : moodId.equals("ruins") ? smooth((c[2] - 0.25) / 0.7)
+                    : smooth((c[2] - 0.35) / 0.6);
             // 대부분은 얼룩 단위, 15%만 칸 단위로 흩뿌림
             double roll = (rand(x, z, 4) < 0.15 ? rand(x, z, 6) : patch(x, z, 5)) * 100;
             Block pick = m.ground().get(0).block();
@@ -601,6 +660,8 @@ public class PathMaker implements ClientModInitializer {
                     break;
                 }
             }
+            Line stripe = LINES.get(moodId);
+            if (stripe != null && c[2] <= 0.26 && c[3] % stripe.period() < stripe.on()) pick = stripe.block();
             out.add(new Ghost(p, pick, true));
         }
         // 장식은 길 바로 바깥의 자연 지면 위에 (흙길 위에는 식물을 심을 수 없음)
@@ -631,7 +692,7 @@ public class PathMaker implements ClientModInitializer {
             BlockPos p = surface(level, x, z);
             if (p == null || !level.getBlockState(p).getFluidState().isEmpty()) continue;
             out.add(new Ghost(p.above(1), m.post(), false));
-            out.add(new Ghost(p.above(2), Blocks.LANTERN, false));
+            out.add(new Ghost(p.above(2), LAMPS.getOrDefault(moodId, Blocks.LANTERN), false));
         }
         ghosts = out;
     }
