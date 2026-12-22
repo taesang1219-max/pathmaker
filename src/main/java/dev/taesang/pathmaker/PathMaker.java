@@ -153,7 +153,7 @@ public class PathMaker implements ClientModInitializer {
 
         LevelRenderEvents.BEFORE_GIZMOS.register(context -> render());
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("pathmaker", "materials"),
-                (graphics, delta) -> drawHud(graphics));
+                graphics -> drawHud(graphics));
     }
 
     private static LiteralArgumentBuilder<FabricClientCommandSource> point(String name, boolean isStart) {
