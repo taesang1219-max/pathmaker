@@ -25,6 +25,7 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -54,6 +55,19 @@ public class PathMaker implements ClientModInitializer {
     private static String moodId = "forest";
     private static long seed = 1;
     private static int customWidth = 0;  // 0 = 무드 기본 폭
+    /** 미리보기 때문에 클라이언트에서만 바꿔 둔 칸 */
+    record Fake(BlockPos pos, BlockState before, BlockState after) {}
+    private static final List<Fake> fakes = new ArrayList<>();
+    private static boolean preview = false;
+    private static final Map<BlockPos, Fake> fakeAt = new HashMap<>();
+
+    /** Mixin 용: 미리보기로 바꾼 칸이면 원래 블록, 아니면 null */
+    public static BlockState realState(BlockGetter level, BlockPos pos, BlockState shown) {
+        // 싱글플레이의 서버 쪽 월드는 건드리지 않음
+        if (!preview || level != Minecraft.getInstance().level) return null;
+        Fake f = fakeAt.get(pos);
+        return f != null && f.after() == shown ? f.before() : null;
+    }
     private static boolean visible = false;
     private static List<Ghost> ghosts = List.of();
     private static ClientLevel ghostLevel;
@@ -162,6 +176,21 @@ public class PathMaker implements ClientModInitializer {
                     }))
                     .then(mood)
                     .then(widthCommand())
+                    .then(ClientCommands.literal("preview").executes(c -> {
+                        if (preview) {
+                            previewOff();
+                            c.getSource().sendFeedback(Component.literal("미리보기를 껐어요."));
+                            return 1;
+                        }
+                        if (!visible || Minecraft.getInstance().level != ghostLevel) {
+                            c.getSource().sendError(Component.literal("먼저 시작점과 끝점을 지정하세요."));
+                            return 0;
+                        }
+                        generate(ghostLevel);
+                        previewOn(ghostLevel);
+                        c.getSource().sendFeedback(Component.literal("완성 미리보기예요. 클릭하면 꺼져요."));
+                        return 1;
+                    }))
                     .then(ClientCommands.literal("reroll").executes(c -> {
                         seed++;
                         return refresh(c.getSource());
@@ -174,14 +203,18 @@ public class PathMaker implements ClientModInitializer {
                     })));
         });
 
+        ClientTickEvents.START_CLIENT_TICK.register(mc -> {
+            if (preview && (mc.options.keyAttack.isDown() || mc.options.keyUse.isDown())) previewOff();
+        });
+
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (ghostLevel != null && mc.level != ghostLevel) {  // 차원 이동/접속 종료
                 reset();
                 ghostLevel = null;
-            } else if (visible && mc.level != null && ++ticks % 40 == 0) {
+            } else if (visible && !preview && mc.level != null && ++ticks % 40 == 0) {
                 generate(mc.level);  // 새로 로드된 청크 반영
             }
-            if (visible && mc.player != null && ticks % 10 == 0) count(mc);
+            if (visible && !preview && mc.player != null && ticks % 10 == 0) count(mc);
         });
 
         LevelRenderEvents.BEFORE_GIZMOS.register(context -> render());
@@ -189,7 +222,50 @@ public class PathMaker implements ClientModInitializer {
                 graphics -> drawHud(graphics));
     }
 
+    private static void previewOn(ClientLevel level) {
+        preview = true;
+        for (Ghost g : ghosts) {
+            if (g.ground()) {  // 길 위의 풀, 꽃, 얇은 눈은 치운 모습으로
+                for (int up = 1; up <= 2; up++) {
+                    BlockState s = level.getBlockState(g.pos().above(up));
+                    if (s.isAir() || !s.getFluidState().isEmpty()
+                            || !(s.canBeReplaced() || s.is(BlockTags.FLOWERS))) break;
+                    fake(level, g.pos().above(up), Blocks.AIR.defaultBlockState());
+                }
+            }
+            fake(level, g.pos(), g.block().defaultBlockState());
+        }
+    }
+
+    private static void fake(ClientLevel level, BlockPos pos, BlockState after) {
+        if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return;
+        BlockState before = level.getBlockState(pos);
+        // 상자, 표지판 같은 블록은 내용이 사라져 보일 수 있어 건드리지 않음
+        if (before.is(after.getBlock()) || before.hasBlockEntity()) return;
+        level.setBlock(pos, after, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        Fake f = new Fake(pos, before, after);
+        fakes.add(f);
+        fakeAt.put(pos, f);
+    }
+
+    private static void previewOff() {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level != null && level == ghostLevel) {
+            for (int i = fakes.size() - 1; i >= 0; i--) {
+                Fake f = fakes.get(i);
+                // 그 사이 서버가 바꾼 칸은 그대로 둠
+                if (level.getBlockState(f.pos()) == f.after()) {
+                    level.setBlock(f.pos(), f.before(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                }
+            }
+        }
+        fakes.clear();
+        fakeAt.clear();
+        preview = false;
+    }
+
     private static void reset() {
+        previewOff();
         start = end = null;
         waypoints.clear();
         rows = List.of();
@@ -321,6 +397,8 @@ public class PathMaker implements ClientModInitializer {
 
     private static int refresh(FabricClientCommandSource src) {
         if (start == null || end == null) return 1;
+        boolean wasPreview = preview;
+        previewOff();  // 가짜 블록을 지형으로 착각하지 않도록 먼저 복구
         double len = length(centerline());
         if (len > 300) {
             visible = false;
@@ -329,6 +407,7 @@ public class PathMaker implements ClientModInitializer {
         }
         visible = true;
         generate(Minecraft.getInstance().level);
+        if (wasPreview) previewOn(Minecraft.getInstance().level);
         src.sendFeedback(Component.literal(MOODS.get(moodId).label() + " 홀로그램 " + ghosts.size() + "칸"));
         return 1;
     }
@@ -344,6 +423,7 @@ public class PathMaker implements ClientModInitializer {
         link(src, "블록 이름표 켜기/끄기", "/pathmaker labels");
         link(src, "무드 선택", "/pathmaker mood ");
         link(src, "길 폭 지정 (1~10, auto)", "/pathmaker width ");
+        link(src, "완성 미리보기 켜기/끄기", "/pathmaker preview");
         link(src, "모양 다시 뽑기", "/pathmaker reroll");
         link(src, "필요한 재료", "/pathmaker materials");
         link(src, "지우기", "/pathmaker clear");
@@ -617,6 +697,12 @@ public class PathMaker implements ClientModInitializer {
         Minecraft mc = Minecraft.getInstance();
         if (!visible || mc.player == null || mc.level != ghostLevel) return;
 
+        if (preview) {
+            String text = "완성 미리보기 (클릭하면 종료)";
+            g.text(mc.font, text, (g.guiWidth() - mc.font.width(text)) / 2, 4, 0xFFFFE080, true);
+            return;
+        }
+
         // 조준점 아래: 지금 보는 칸에 놓을 블록을 실제 아이콘으로
         Ghost looked = lookedGhost(mc);
         if (looked != null) {
@@ -651,7 +737,7 @@ public class PathMaker implements ClientModInitializer {
 
     private static void render() {
         Minecraft mc = Minecraft.getInstance();
-        if (!visible || mc.player == null || mc.level != ghostLevel) return;
+        if (!visible || preview || mc.player == null || mc.level != ghostLevel) return;
         BlockPos me = mc.player.blockPosition();
         ItemStack held = mc.player.getMainHandItem();
         // 계획에 있는 블록을 들고 있으면 그 블록 자리만 강조
