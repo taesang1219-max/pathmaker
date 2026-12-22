@@ -1,7 +1,6 @@
 package dev.taesang.pathmaker;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import net.fabricmc.api.ClientModInitializer;
@@ -11,18 +10,21 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.resources.Identifier;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
+import net.minecraft.gizmos.TextGizmo;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -30,66 +32,101 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.*;
 
 public class PathMaker implements ClientModInitializer {
 
-    record Mix(Block block, int weight, int color) {}
+    /** core = 길 한가운데에서의 비율(%), edge = 가장자리에서의 비율(%). 각각 합이 100 */
+    record Mix(Block block, int core, int edge) {}
     record Mood(String label, double width, double wobble, List<Mix> ground,
-                Block deco, int decoChance, Block post, int postEvery) {}
+                List<Block> deco, int decoChance, Block post, int postEvery) {}
     /** ground=true 는 지면 교체, false 는 지면 위에 놓는 장식 */
-    record Ghost(BlockPos pos, Block block, int color, boolean ground) {}
+    record Ghost(BlockPos pos, Block block, boolean ground) {}
+    /** 홀로그램에서의 색(실제 블록 색이 아니라 서로 잘 구분되는 색)과 짧은 이름 */
+    record Look(int color, String name) {}
 
     private static final Map<String, Mood> MOODS = new LinkedHashMap<>();
-    private static final int RGB_DIRT = 0xC8A050, RGB_BROWN = 0x8B5A2B, RGB_GRAY = 0x9A9A9A,
-            RGB_GREEN = 0x5FA83C, RGB_DARK = 0x6B7F5A, RGB_SAND = 0xE6D58A, RGB_PINK = 0xF4A6C8,
-            RGB_WOOD = 0x6E4A2A, RGB_LIGHT = 0xFFD050, RGB_WHITE = 0xE8F4FF;
+    private static final Map<Block, Look> LOOKS = new HashMap<>();
 
     private static BlockPos start, end;
     private static String moodId = "forest";
     private static long seed = 1;
+    private static int customWidth = 0;  // 0 = 무드 기본 폭
     private static boolean visible = false;
     private static List<Ghost> ghosts = List.of();
     private static ClientLevel ghostLevel;
     private static int ticks;
     private static final List<BlockPos> waypoints = new ArrayList<>();
-    private static boolean hud = true, unloaded = false;
+    private static boolean hud = true, labels = true, unloaded = false;
     /** 아직 놓지 않은 블록 수 / 인벤토리 보유 수 */
     record Row(Block block, int need, int have) {}
     private static List<Row> rows = List.of();
     private static final Map<Long, BlockPos> heights = new HashMap<>();
 
     static void mood(String id, Mood m) { MOODS.put(id, m); }
-    static Mix mix(Block b, int w, int c) { return new Mix(b, w, c); }
+    static Mix mix(Block b, int core, int edge) { return new Mix(b, core, edge); }
+    static void look(Block b, int color, String name) { LOOKS.put(b, new Look(color, name)); }
+    private static Look lookOf(Block b) {
+        Look l = LOOKS.get(b);
+        return l != null ? l : new Look(0xFFFFFF, b.getName().getString());
+    }
 
     @Override
     public void onInitializeClient() {
+        look(Blocks.DIRT_PATH, 0xFFD23F, "흙길");
+        look(Blocks.COARSE_DIRT, 0xFF7A1A, "거친흙");
+        look(Blocks.ROOTED_DIRT, 0xFF5FA2, "뿌리흙");
+        look(Blocks.PACKED_MUD, 0xB04CFF, "다진진흙");
+        look(Blocks.GRAVEL, 0xFF3B3B, "자갈");
+        look(Blocks.COBBLESTONE, 0x3D6BFF, "조약돌");
+        look(Blocks.MOSSY_COBBLESTONE, 0x00D5C0, "이끼조약돌");
+        look(Blocks.CRACKED_STONE_BRICKS, 0x3D6BFF, "금간벽돌");
+        look(Blocks.ANDESITE, 0xFFFFFF, "안산암");
+        look(Blocks.MOSS_BLOCK, 0x4CE03A, "이끼");
+        look(Blocks.SANDSTONE, 0xFFF3A0, "사암");
+        look(Blocks.SMOOTH_SANDSTONE, 0x2EE6D6, "매끈사암");
+        look(Blocks.SPRUCE_PLANKS, 0x8B5A2B, "가문비판자");
+        look(Blocks.FERN, 0x1B8F3A, "고사리");
+        look(Blocks.SHORT_GRASS, 0xA8FF60, "풀");
+        look(Blocks.MOSS_CARPET, 0x9BE8A0, "이끼카펫");
+        look(Blocks.DANDELION, 0xFFFF00, "민들레");
+        look(Blocks.POPPY, 0xFF2060, "양귀비");
+        look(Blocks.PINK_PETALS, 0xFFB0E0, "분홍꽃잎");
+        look(Blocks.DEAD_BUSH, 0xC08040, "마른덤불");
+        look(Blocks.SNOW, 0xE8F4FF, "눈");
+        look(Blocks.OAK_FENCE, 0xB8864B, "참나무울타리");
+        look(Blocks.SPRUCE_FENCE, 0x8B5A2B, "가문비울타리");
+        look(Blocks.COBBLESTONE_WALL, 0x9A9A9A, "조약돌담");
+        look(Blocks.SANDSTONE_WALL, 0xE6D58A, "사암담");
+        look(Blocks.LANTERN, 0xFFD050, "랜턴");
+
         mood("forest", new Mood("숲속 오솔길", 2.4, 3.0, List.of(
-                mix(Blocks.DIRT_PATH, 50, RGB_DIRT), mix(Blocks.COARSE_DIRT, 25, RGB_BROWN),
-                mix(Blocks.ROOTED_DIRT, 15, RGB_BROWN), mix(Blocks.MOSS_BLOCK, 10, RGB_GREEN)),
-                Blocks.FERN, 14, Blocks.OAK_FENCE, 0));
+                mix(Blocks.DIRT_PATH, 80, 15), mix(Blocks.COARSE_DIRT, 12, 35),
+                mix(Blocks.ROOTED_DIRT, 8, 20), mix(Blocks.MOSS_BLOCK, 0, 30)),
+                List.of(Blocks.FERN, Blocks.SHORT_GRASS, Blocks.MOSS_CARPET), 18, Blocks.OAK_FENCE, 0));
         mood("village", new Mood("아늑한 마을길", 3.2, 1.5, List.of(
-                mix(Blocks.DIRT_PATH, 55, RGB_DIRT), mix(Blocks.GRAVEL, 25, RGB_GRAY),
-                mix(Blocks.COBBLESTONE, 20, RGB_GRAY)),
-                Blocks.SHORT_GRASS, 6, Blocks.OAK_FENCE, 9));
+                mix(Blocks.DIRT_PATH, 75, 25), mix(Blocks.GRAVEL, 20, 30),
+                mix(Blocks.COBBLESTONE, 5, 45)),
+                List.of(Blocks.SHORT_GRASS, Blocks.DANDELION, Blocks.POPPY), 9, Blocks.OAK_FENCE, 9));
         mood("cherry", new Mood("벚꽃 산책로", 2.8, 2.5, List.of(
-                mix(Blocks.DIRT_PATH, 60, RGB_DIRT), mix(Blocks.PACKED_MUD, 25, RGB_BROWN),
-                mix(Blocks.COARSE_DIRT, 15, RGB_BROWN)),
-                Blocks.PINK_PETALS, 35, Blocks.OAK_FENCE, 11));
+                mix(Blocks.DIRT_PATH, 80, 30), mix(Blocks.PACKED_MUD, 15, 30),
+                mix(Blocks.COARSE_DIRT, 5, 40)),
+                List.of(Blocks.PINK_PETALS, Blocks.PINK_PETALS, Blocks.SHORT_GRASS), 35, Blocks.OAK_FENCE, 11));
         mood("ruins", new Mood("이끼 낀 폐허길", 3.0, 2.0, List.of(
-                mix(Blocks.MOSSY_COBBLESTONE, 30, RGB_DARK), mix(Blocks.CRACKED_STONE_BRICKS, 20, RGB_GRAY),
-                mix(Blocks.ANDESITE, 20, RGB_GRAY), mix(Blocks.MOSS_BLOCK, 18, RGB_GREEN),
-                mix(Blocks.GRAVEL, 12, RGB_GRAY)),
-                Blocks.MOSS_CARPET, 10, Blocks.COBBLESTONE_WALL, 7));
+                mix(Blocks.CRACKED_STONE_BRICKS, 40, 10), mix(Blocks.ANDESITE, 30, 15),
+                mix(Blocks.GRAVEL, 20, 15), mix(Blocks.MOSSY_COBBLESTONE, 10, 30),
+                mix(Blocks.MOSS_BLOCK, 0, 30)),
+                List.of(Blocks.MOSS_CARPET, Blocks.SHORT_GRASS), 16, Blocks.COBBLESTONE_WALL, 7));
         mood("desert", new Mood("사막 교역로", 3.0, 2.2, List.of(
-                mix(Blocks.SANDSTONE, 45, RGB_SAND), mix(Blocks.SMOOTH_SANDSTONE, 30, RGB_SAND),
-                mix(Blocks.PACKED_MUD, 25, RGB_BROWN)),
-                Blocks.DEAD_BUSH, 5, Blocks.SANDSTONE_WALL, 12));
+                mix(Blocks.SMOOTH_SANDSTONE, 55, 10), mix(Blocks.SANDSTONE, 30, 60),
+                mix(Blocks.PACKED_MUD, 15, 30)),
+                List.of(Blocks.DEAD_BUSH), 6, Blocks.SANDSTONE_WALL, 12));
         mood("snow", new Mood("설원의 밤길", 2.6, 2.0, List.of(
-                mix(Blocks.DIRT_PATH, 40, RGB_DIRT), mix(Blocks.GRAVEL, 30, RGB_GRAY),
-                mix(Blocks.COARSE_DIRT, 30, RGB_BROWN)),
-                Blocks.SNOW, 12, Blocks.SPRUCE_FENCE, 8));
+                mix(Blocks.DIRT_PATH, 70, 15), mix(Blocks.GRAVEL, 20, 35),
+                mix(Blocks.COARSE_DIRT, 10, 50)),
+                List.of(Blocks.SNOW), 14, Blocks.SPRUCE_FENCE, 8));
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> {
             var mood = ClientCommands.literal("mood");
@@ -118,19 +155,20 @@ public class PathMaker implements ClientModInitializer {
                         c.getSource().sendFeedback(Component.literal("재료 오버레이 " + (hud ? "켜짐" : "꺼짐")));
                         return 1;
                     }))
+                    .then(ClientCommands.literal("labels").executes(c -> {
+                        labels = !labels;
+                        c.getSource().sendFeedback(Component.literal("블록 이름표 " + (labels ? "켜짐" : "꺼짐")));
+                        return 1;
+                    }))
                     .then(mood)
+                    .then(widthCommand())
                     .then(ClientCommands.literal("reroll").executes(c -> {
                         seed++;
                         return refresh(c.getSource());
                     }))
                     .then(ClientCommands.literal("materials").executes(PathMaker::materials))
                     .then(ClientCommands.literal("clear").executes(c -> {
-                        start = end = null;
-                        waypoints.clear();
-                        rows = List.of();
-                        heights.clear();
-                        visible = false;
-                        ghosts = List.of();
+                        reset();
                         c.getSource().sendFeedback(Component.literal("홀로그램을 지웠어요."));
                         return 1;
                     })));
@@ -138,12 +176,7 @@ public class PathMaker implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (ghostLevel != null && mc.level != ghostLevel) {  // 차원 이동/접속 종료
-                start = end = null;
-                waypoints.clear();
-                rows = List.of();
-                heights.clear();
-                visible = false;
-                ghosts = List.of();
+                reset();
                 ghostLevel = null;
             } else if (visible && mc.level != null && ++ticks % 40 == 0) {
                 generate(mc.level);  // 새로 로드된 청크 반영
@@ -154,6 +187,15 @@ public class PathMaker implements ClientModInitializer {
         LevelRenderEvents.BEFORE_GIZMOS.register(context -> render());
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("pathmaker", "materials"),
                 graphics -> drawHud(graphics));
+    }
+
+    private static void reset() {
+        start = end = null;
+        waypoints.clear();
+        rows = List.of();
+        heights.clear();
+        visible = false;
+        ghosts = List.of();
     }
 
     private static LiteralArgumentBuilder<FabricClientCommandSource> point(String name, boolean isStart) {
@@ -178,6 +220,25 @@ public class PathMaker implements ClientModInitializer {
                                                 IntegerArgumentType.getInteger(c, "x"),
                                                 IntegerArgumentType.getInteger(c, "y"),
                                                 IntegerArgumentType.getInteger(c, "z")))))));
+    }
+
+    private static LiteralArgumentBuilder<FabricClientCommandSource> widthCommand() {
+        return ClientCommands.literal("width")
+                .executes(c -> {
+                    c.getSource().sendFeedback(Component.literal("현재 폭: "
+                            + (customWidth == 0 ? "자동 (무드 기본)" : customWidth + "블록")
+                            + "  /pathmaker width <1~10 | auto>"));
+                    return 1;
+                })
+                .then(ClientCommands.literal("auto").executes(c -> setWidth(c.getSource(), 0)))
+                .then(ClientCommands.argument("blocks", IntegerArgumentType.integer(1, 10))
+                        .executes(c -> setWidth(c.getSource(), IntegerArgumentType.getInteger(c, "blocks"))));
+    }
+
+    private static int setWidth(FabricClientCommandSource src, int width) {
+        customWidth = width;
+        src.sendFeedback(Component.literal("길 폭: " + (width == 0 ? "자동" : width + "블록")));
+        return refresh(src);
     }
 
     private static int addWaypoint(FabricClientCommandSource src, BlockPos pos) {
@@ -251,11 +312,7 @@ public class PathMaker implements ClientModInitializer {
 
     private static int setPoint(FabricClientCommandSource src, boolean isStart, BlockPos pos) {
         ClientLevel level = Minecraft.getInstance().level;
-        if (ghostLevel != level) {
-            start = end = null;
-            waypoints.clear();
-            heights.clear();
-        }
+        if (ghostLevel != level) reset();
         ghostLevel = level;
         if (isStart) start = pos; else end = pos;
         src.sendFeedback(Component.literal((isStart ? "시작점: " : "끝점: ") + pos.toShortString()));
@@ -284,10 +341,13 @@ public class PathMaker implements ClientModInitializer {
         link(src, "경유점 추가 (곡선)", "/pathmaker add");
         link(src, "마지막 경유점 삭제", "/pathmaker undo");
         link(src, "재료 화면 표시 켜기/끄기", "/pathmaker hud");
+        link(src, "블록 이름표 켜기/끄기", "/pathmaker labels");
         link(src, "무드 선택", "/pathmaker mood ");
+        link(src, "길 폭 지정 (1~10, auto)", "/pathmaker width ");
         link(src, "모양 다시 뽑기", "/pathmaker reroll");
         link(src, "필요한 재료", "/pathmaker materials");
         link(src, "지우기", "/pathmaker clear");
+        src.sendFeedback(Component.literal("§7팁: 블록을 손에 들면 그 블록 자리만 강조돼요."));
         return 1;
     }
 
@@ -317,11 +377,41 @@ public class PathMaker implements ClientModInitializer {
         return (h >>> 11) * 0x1.0p-53;
     }
 
+    private static double smooth(double f) {
+        f = Math.max(0, Math.min(1, f));
+        return f * f * (3 - 2 * f);
+    }
+
+    /** 반복 주기가 없는 부드러운 1차원 노이즈 (0~1) */
+    private static double noise(double s, int salt) {
+        int i = (int) Math.floor(s);
+        double a = rand(i, 0, salt), b = rand(i + 1, 0, salt);
+        return a + (b - a) * smooth(s - i);
+    }
+
+    /** 불규칙한 2~3블록 얼룩. 같은 얼룩 안의 칸은 같은 값(0~1)을 가짐 */
+    private static double patch(int x, int z, int salt) {
+        int gx = (int) Math.floor(x / 2.5), gz = (int) Math.floor(z / 2.5);
+        double best = Double.MAX_VALUE, value = 0;
+        for (int i = gx - 1; i <= gx + 1; i++) {
+            for (int j = gz - 1; j <= gz + 1; j++) {
+                double d = Math.hypot((i + rand(i, j, salt)) * 2.5 - x - 0.5,
+                        (j + rand(i, j, salt + 40)) * 2.5 - z - 0.5);
+                if (d < best) {
+                    best = d;
+                    value = rand(i, j, salt + 80);
+                }
+            }
+        }
+        return value;
+    }
+
     private static BlockPos surface(ClientLevel level, int x, int z) {
         if (!level.hasChunk(x >> 4, z >> 4)) return null;
         long key = BlockPos.asLong(x, 0, z);
         BlockPos known = heights.get(key);
-        if (known != null) return known;
+        // 땅을 파서 저장해 둔 지면이 사라졌으면 다시 찾음
+        if (known != null && !level.getBlockState(known).getCollisionShape(level, known).isEmpty()) return known;
         BlockPos p = new BlockPos(x, level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1, z);
         // 나뭇잎, 통나무, 풀, 쌓인 눈은 지나쳐 실제 지면까지 내려감
         while (p.getY() > level.getMinY()) {
@@ -341,90 +431,132 @@ public class PathMaker implements ClientModInitializer {
         unloaded = false;
         List<double[]> line = centerline();
         double len = Math.max(1, length(line));
-        double p1 = rand(0, 0, 1) * Math.PI * 2, p2 = rand(0, 0, 2) * Math.PI * 2;
         // 경유점을 직접 찍었으면 자동 흔들림은 줄여서 의도한 모양을 유지
         double amp = Math.min(m.wobble(), len / 8) * (waypoints.isEmpty() ? 1 : 0.25);
 
-        Map<Long, int[]> cells = new LinkedHashMap<>();
+        // 값: {x, z, 중심에서의 상대 거리 (0=한가운데, 1=가장자리)}
+        Map<Long, double[]> cells = new LinkedHashMap<>();
         List<double[]> posts = new ArrayList<>();
         double nextPost = m.postEvery() / 2.0;
         int side = 1;
         double d = 0;
+        int lastX = 0, lastZ = 0;  // 폭 1일 때 대각선 끊김 방지용
         for (int i = 0; i < line.size(); i++) {
             double[] here = line.get(i);
             if (i > 0) d += dist(line.get(i - 1), here);
             double[] from = line.get(Math.max(0, i - 1)), to = line.get(Math.min(line.size() - 1, i + 1));
             double span = Math.max(1e-6, dist(from, to));
             double nx = -(to[1] - from[1]) / span, nz = (to[0] - from[0]) / span;
-            // 양 끝은 정확히 지정점, 중간은 완만하게 휘어짐
-            double off = Math.sin(Math.PI * d / len) * amp
-                    * (0.75 * Math.sin(d / 9 + p1) + 0.35 * Math.sin(d / 3.7 + p2));
+            // 양 끝 6블록에서만 흔들림을 줄여 지정점에 정확히 닿게 함
+            double fade = smooth(Math.min(d, len - d) / 6);
+            double off = fade * amp * ((noise(d / 8, 11) - 0.5) * 2 + (noise(d / 3.5, 12) - 0.5) * 0.7);
             double cx = here[0] + nx * off;
             double cz = here[1] + nz * off;
-            double r = m.width() / 2 + 0.35 * Math.sin(d / 4.5 + p2);
-            for (int x = (int) Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
-                for (int z = (int) Math.floor(cz - r - 1); z <= cz + r + 1; z++) {
-                    double dist = Math.hypot(x + 0.5 - cx, z + 0.5 - cz);
-                    // 가장자리는 듬성듬성
-                    if (dist <= r - 0.4 || (dist <= r + 0.5 && rand(x, z, 3) < 0.4)) {
-                        cells.put(BlockPos.asLong(x, 0, z), new int[]{x, z});
+            // 직접 지정한 폭은 그대로 지키고, 자동일 때만 넓어졌다 좁아졌다 함
+            double r = customWidth > 0 ? customWidth / 2.0
+                    : Math.max(1.05, m.width() / 2 + (noise(d / 5, 13) - 0.5) * 1.1);
+            if (customWidth == 1) {
+                // 중심선이 지나는 칸만. 대각선으로 넘어가면 사이 칸을 하나 채움
+                int x = (int) Math.floor(cx), z = (int) Math.floor(cz);
+                if (i > 0 && x != lastX && z != lastZ) {
+                    cells.put(BlockPos.asLong(x, 0, lastZ), new double[]{x, lastZ, 0});
+                }
+                cells.put(BlockPos.asLong(x, 0, z), new double[]{x, z, 0});
+                lastX = x;
+                lastZ = z;
+            } else {
+                // 짝수 폭은 중심을 반 칸 옮겨야 칸 수가 맞음
+                double shift = customWidth > 0 && customWidth % 2 == 0 ? 0.5 : 0;
+                double mx = cx + nx * shift, mz = cz + nz * shift;
+                for (int x = (int) Math.floor(mx - r - 1); x <= mx + r + 1; x++) {
+                    for (int z = (int) Math.floor(mz - r - 1); z <= mz + r + 1; z++) {
+                        double dist = Math.hypot(x + 0.5 - mx, z + 0.5 - mz);
+                        // 자동 폭일 때만 가장자리를 살짝 들쭉날쭉하게
+                        double jitter = customWidth > 0 ? 0 : (rand(x, z, 3) - 0.5) * 0.6;
+                        if (dist + jitter > r) continue;
+                        long key = BlockPos.asLong(x, 0, z);
+                        double[] cell = cells.get(key);
+                        if (cell == null) cells.put(key, new double[]{x, z, dist / r});
+                        else cell[2] = Math.min(cell[2], dist / r);
                     }
                 }
             }
             if (m.postEvery() > 0 && d >= nextPost) {
                 posts.add(new double[]{cx + nx * side * (r + 1.3), cz + nz * side * (r + 1.3)});
                 side = -side;
-                nextPost += m.postEvery();
+                nextPost += m.postEvery() * (0.8 + 0.4 * rand(posts.size(), 0, 14));
             }
         }
 
+        // 혼자 튀어나온 칸 정리 (상하좌우 이웃이 2칸 미만)
+        List<Long> spurs = new ArrayList<>();
+        cells.forEach((key, c) -> {
+            int x = (int) c[0], z = (int) c[1], n = 0;
+            if (cells.containsKey(BlockPos.asLong(x + 1, 0, z))) n++;
+            if (cells.containsKey(BlockPos.asLong(x - 1, 0, z))) n++;
+            if (cells.containsKey(BlockPos.asLong(x, 0, z + 1))) n++;
+            if (cells.containsKey(BlockPos.asLong(x, 0, z - 1))) n++;
+            if (n < 2) spurs.add(key);
+        });
+        if (customWidth == 0) spurs.forEach(cells::remove);
+
         List<Ghost> out = new ArrayList<>();
-        for (int[] c : cells.values()) {
-            int x = c[0], z = c[1];
+        for (double[] c : cells.values()) {
+            int x = (int) c[0], z = (int) c[1];
             BlockPos p = surface(level, x, z);
             if (p == null) { unloaded = true; continue; }
             if (!level.getBlockState(p).getFluidState().isEmpty()) {  // 물 위는 다리
-                out.add(new Ghost(p.above(), Blocks.SPRUCE_PLANKS, RGB_WOOD, true));
+                out.add(new Ghost(p.above(), Blocks.SPRUCE_PLANKS, true));
                 continue;
             }
-            int total = m.ground().stream().mapToInt(Mix::weight).sum();
-            // 2x2 단위 난수를 섞어 재료가 자연스럽게 뭉치게 함
-            double roll = rand(x, z, 4) < 0.5 ? rand(x >> 1, z >> 1, 5) : rand(x, z, 6);
-            int pick = (int) (roll * total);
+            // 한가운데는 밟혀서 다져진 재료, 가장자리는 자연이 섞인 재료
+            double k = smooth((c[2] - 0.25) / 0.7);
+            // 대부분은 얼룩 단위, 15%만 칸 단위로 흩뿌림
+            double roll = (rand(x, z, 4) < 0.15 ? rand(x, z, 6) : patch(x, z, 5)) * 100;
+            Block pick = m.ground().get(0).block();
             for (Mix mx : m.ground()) {
-                if ((pick -= mx.weight()) < 0) {
-                    out.add(new Ghost(p, mx.block(), mx.color(), true));
+                roll -= mx.core() * (1 - k) + mx.edge() * k;
+                if (roll < 0) {
+                    pick = mx.block();
                     break;
                 }
             }
+            out.add(new Ghost(p, pick, true));
         }
         // 장식은 길 바로 바깥의 자연 지면 위에 (흙길 위에는 식물을 심을 수 없음)
         Set<Long> border = new LinkedHashSet<>();
-        for (int[] c : cells.values()) {
+        for (double[] c : cells.values()) {
             for (int[] dir : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
-                long key = BlockPos.asLong(c[0] + dir[0], 0, c[1] + dir[1]);
+                long key = BlockPos.asLong((int) c[0] + dir[0], 0, (int) c[1] + dir[1]);
                 if (!cells.containsKey(key)) border.add(key);
             }
         }
         for (long key : border) {
             int x = BlockPos.getX(key), z = BlockPos.getZ(key);
-            if (rand(x, z, 7) * 100 >= m.decoChance()) continue;
+            // 고르게 뿌리지 않고 군데군데 뭉치게, 같은 뭉치는 같은 종류로
+            double chance = m.decoChance() * (patch(x, z, 20) < 0.4 ? 2.2 : 0.25);
+            if (rand(x, z, 7) * 100 >= chance) continue;
             BlockPos p = surface(level, x, z);
             if (p == null || !level.getBlockState(p).getFluidState().isEmpty()) continue;
-            int color = m.deco() == Blocks.PINK_PETALS ? RGB_PINK
-                    : m.deco() == Blocks.SNOW ? RGB_WHITE : RGB_GREEN;
-            out.add(new Ghost(p.above(), m.deco(), color, false));
+            Block deco = m.deco().get((int) (patch(x, z, 22) * m.deco().size()));
+            BlockState there = level.getBlockState(p.above());
+            // 이미 놓았거나, 놓을 수 있는 자리만
+            if (!there.is(deco) && !(there.canBeReplaced()
+                    && deco.defaultBlockState().canSurvive(level, p.above()))) continue;
+            out.add(new Ghost(p.above(), deco, false));
         }
         for (double[] post : posts) {
-            BlockPos p = surface(level, (int) Math.floor(post[0]), (int) Math.floor(post[1]));
+            int x = (int) Math.floor(post[0]), z = (int) Math.floor(post[1]);
+            if (cells.containsKey(BlockPos.asLong(x, 0, z))) continue;  // 길 한가운데 기둥 방지
+            BlockPos p = surface(level, x, z);
             if (p == null || !level.getBlockState(p).getFluidState().isEmpty()) continue;
-            out.add(new Ghost(p.above(1), m.post(), RGB_WOOD, false));
-            out.add(new Ghost(p.above(2), Blocks.LANTERN, RGB_LIGHT, false));
+            out.add(new Ghost(p.above(1), m.post(), false));
+            out.add(new Ghost(p.above(2), Blocks.LANTERN, false));
         }
         ghosts = out;
     }
 
-    /** 남은 블록 수와 인벤토리 보유량 집계 */
+    /** 남은 블록 수와 인벤토리 보유량 집계 (흙길은 흙/잔디로 셈) */
     private static void count(Minecraft mc) {
         Map<Block, Integer> need = new LinkedHashMap<>();
         for (Ghost g : ghosts) {
@@ -436,7 +568,8 @@ public class PathMaker implements ClientModInitializer {
             int have = 0;
             for (int i = 0; i < mc.player.getInventory().getContainerSize(); i++) {
                 ItemStack stack = mc.player.getInventory().getItem(i);
-                if (stack.is(item)) have += stack.getCount();
+                if (stack.is(item) || (block == Blocks.DIRT_PATH
+                        && (stack.is(Items.DIRT) || stack.is(Items.GRASS_BLOCK)))) have += stack.getCount();
             }
             list.add(new Row(block, n, have));
         });
@@ -459,21 +592,58 @@ public class PathMaker implements ClientModInitializer {
         return "";
     }
 
+    /** 손에 든 것으로 이 블록을 만들 수 있는가 */
+    private static boolean matches(Block b, ItemStack held) {
+        if (held.isEmpty()) return false;
+        if (b == Blocks.DIRT_PATH && (held.is(ItemTags.SHOVELS)
+                || held.is(Items.DIRT) || held.is(Items.GRASS_BLOCK))) return true;
+        return held.is(b.asItem());
+    }
+
+    /** 바라보고 있는 홀로그램 칸 (24블록까지), 없거나 완성된 칸이면 null */
+    private static Ghost lookedGhost(Minecraft mc) {
+        if (!(mc.player.pick(24, 1.0f, true) instanceof BlockHitResult hit)
+                || hit.getType() != HitResult.Type.BLOCK) return null;
+        BlockPos at = hit.getBlockPos();
+        for (BlockPos p : new BlockPos[]{at, at.above(), at.relative(hit.getDirection())}) {
+            for (Ghost g : ghosts) {
+                if (g.pos().equals(p) && !mc.level.getBlockState(p).is(g.block())) return g;
+            }
+        }
+        return null;
+    }
+
     private static void drawHud(GuiGraphicsExtractor g) {
         Minecraft mc = Minecraft.getInstance();
-        if (!hud || !visible || mc.player == null || mc.level != ghostLevel) return;
-        int width = 170, x = g.guiWidth() - width - 4, y = 4;
+        if (!visible || mc.player == null || mc.level != ghostLevel) return;
+
+        // 조준점 아래: 지금 보는 칸에 놓을 블록을 실제 아이콘으로
+        Ghost looked = lookedGhost(mc);
+        if (looked != null) {
+            int cx = g.guiWidth() / 2, cy = g.guiHeight() / 2 + 12;
+            g.item(new ItemStack(looked.block()), cx - 8, cy);
+            String name = looked.block().getName().getString();
+            g.text(mc.font, name, cx - mc.font.width(name) / 2, cy + 18,
+                    0xFF000000 | lookOf(looked.block()).color(), true);
+        }
+
+        if (!hud) return;
+        int width = 180, x = g.guiWidth() - width - 4, y = 4;
         int height = 16 + Math.max(1, rows.size()) * 20 + (unloaded ? 11 : 0);
         g.fill(x, y, x + width, y + height, 0x90000000);
         g.text(mc.font, "남은 재료 (보유/필요)", x + 4, y + 4, 0xFFFFE080, true);
         y += 16;
         if (rows.isEmpty()) g.text(mc.font, "완성!", x + 4, y + 4, 0xFF80FF80, true);
+        ItemStack held = mc.player.getMainHandItem();
         for (Row r : rows) {
-            g.item(new ItemStack(r.block()), x + 3, y);
+            // 색 막대 = 홀로그램 색 (범례)
+            g.fill(x + 3, y, x + 8, y + 17, 0xFF000000 | lookOf(r.block()).color());
+            if (matches(r.block(), held)) g.fill(x + 9, y - 1, x + width - 2, y + 18, 0x40FFFFFF);
+            g.item(new ItemStack(r.block()), x + 11, y);
             int color = r.have() >= r.need() ? 0xFF80FF80 : 0xFFFFFFFF;
             String head = r.have() + "/" + r.need() + " ";
-            g.text(mc.font, r.block().getName(), x + 23, y, color, true);
-            g.text(mc.font, head + recipe(r.block()), x + 23, y + 9, color, true);
+            g.text(mc.font, r.block().getName(), x + 31, y, color, true);
+            g.text(mc.font, head + recipe(r.block()), x + 31, y + 9, color, true);
             y += 20;
         }
         if (unloaded) g.text(mc.font, "일부 구간 미로드 (가까이 가면 반영)", x + 4, y, 0xFFFF9090, true);
@@ -483,16 +653,30 @@ public class PathMaker implements ClientModInitializer {
         Minecraft mc = Minecraft.getInstance();
         if (!visible || mc.player == null || mc.level != ghostLevel) return;
         BlockPos me = mc.player.blockPosition();
+        ItemStack held = mc.player.getMainHandItem();
+        // 계획에 있는 블록을 들고 있으면 그 블록 자리만 강조
+        boolean focusing = ghosts.stream().anyMatch(g -> matches(g.block(), held));
+        Ghost looked = lookedGhost(mc);
         for (Ghost g : ghosts) {
             BlockPos p = g.pos();
-            if (p.distSqr(me) > 80 * 80) continue;
+            double distSq = p.distSqr(me);
+            if (distSq > 80 * 80) continue;
             if (mc.level.getBlockState(p).is(g.block())) continue;  // 완성된 칸은 숨김
+            boolean faint = focusing && !matches(g.block(), held);
+            Look look = lookOf(g.block());
             AABB box = g.ground()
                     ? new AABB(p.getX() + 0.04, p.getY() + 1.005, p.getZ() + 0.04,
                                p.getX() + 0.96, p.getY() + 1.04, p.getZ() + 0.96)
                     : new AABB(p).deflate(0.25);
-            Gizmos.cuboid(box, GizmoStyle.strokeAndFill(
-                    0xFF000000 | g.color(), 1.5f, 0x70000000 | g.color()));
+            int stroke = g.equals(looked) ? 0xFFFFFFFF : (faint ? 0x40000000 : 0xFF000000) | look.color();
+            int fill = (faint ? 0x10000000 : 0x70000000) | look.color();
+            Gizmos.cuboid(box, GizmoStyle.strokeAndFill(stroke, g.equals(looked) ? 4f : 1.5f, fill));
+            // 가까운 칸(6블록)에는 이름표
+            if (labels && !faint && distSq <= 6 * 6) {
+                Gizmos.billboardText(look.name(),
+                        new Vec3(p.getX() + 0.5, p.getY() + (g.ground() ? 1.25 : 0.9), p.getZ() + 0.5),
+                        TextGizmo.Style.forColorAndCentered(0xFF000000 | look.color()).withScale(0.3f));
+            }
         }
     }
 }
