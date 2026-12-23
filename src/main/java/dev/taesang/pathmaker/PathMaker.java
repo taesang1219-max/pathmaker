@@ -83,6 +83,8 @@ public class PathMaker implements ClientModInitializer {
 
     /** Mixin 용: 미리보기로 바꾼 칸이면 원래 블록, 아니면 null */
     public static BlockState realState(BlockGetter level, BlockPos pos, BlockState shown) {
+        BlockState bridge = BridgeMaker.realState(level, pos, shown);  // 다리 미리보기
+        if (bridge != null) return bridge;
         // 싱글플레이의 서버 쪽 월드는 건드리지 않음
         if (!preview || level != Minecraft.getInstance().level) return null;
         Fake f = fakeAt.get(pos);
@@ -169,23 +171,23 @@ public class PathMaker implements ClientModInitializer {
 
         // ── 자연 무드 (리모델링) ──
         mood("forest", new Mood("숲속 오솔길", 2.8, 3.0, List.of(
-                m("dirt_path", 80, 15), m("coarse_dirt", 20, 30), m("rooted_dirt", 0, 15),
+                m("dirt_path", 100, 15), m("coarse_dirt", 0, 30), m("rooted_dirt", 0, 15),
                 m("podzol", 0, 20), m("moss_block", 0, 20)),
                 blocks("oak_leaves", "fern", "short_grass", "moss_carpet", "fern"), 24, Blocks.OAK_FENCE, 14));
         mood("village", new Mood("마을 돌길", 3.4, 1.5, List.of(
-                m("dirt_path", 60, 10), m("packed_mud", 25, 10), m("cobblestone", 15, 40),
+                m("dirt_path", 100, 10), m("packed_mud", 0, 10), m("cobblestone", 0, 40),
                 m("mossy_cobblestone", 0, 20), m("coarse_dirt", 0, 20)),
                 blocks("oak_leaves", "dandelion", "poppy", "cornflower"), 14, Blocks.OAK_FENCE, 9));
         mood("cherry", new Mood("벚꽃 정원길", 3.0, 2.5, List.of(
-                m("packed_mud", 60, 10), m("dirt_path", 40, 20), m("calcite", 0, 30),
+                m("dirt_path", 100, 20), m("packed_mud", 0, 10), m("calcite", 0, 30),
                 m("rooted_dirt", 0, 15), m("moss_block", 0, 25)),
                 blocks("pink_petals", "pink_petals", "cherry_leaves", "pink_petals"), 40, Blocks.OAK_FENCE, 10));
         mood("desert", new Mood("사막 대상로", 3.4, 2.2, List.of(
-                m("smooth_sandstone", 70, 10), m("sandstone", 30, 30), m("cut_sandstone", 0, 35),
+                m("smooth_sandstone", 100, 10), m("sandstone", 0, 30), m("cut_sandstone", 0, 35),
                 m("packed_mud", 0, 25)),
                 blocks("dead_bush", "short_dry_grass"), 12, Blocks.OAK_FENCE, 10));
         mood("snow", new Mood("설원 등불길", 2.8, 2.0, List.of(
-                m("dirt_path", 70, 10), m("gravel", 30, 20), m("coarse_dirt", 0, 30),
+                m("dirt_path", 100, 10), m("gravel", 0, 20), m("coarse_dirt", 0, 30),
                 m("cobblestone", 0, 40)),
                 blocks("snow", "snow", "spruce_leaves"), 18, Blocks.SPRUCE_FENCE, 8));
 
