@@ -1,10 +1,15 @@
 {
   "schemaVersion": 1,
   "id": "pathmaker",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "PathMaker",
-  "description": "자연스러운 길을 홀로그램으로 미리 보여주는 클라이언트 전용 모드",
+  "description": "자연스러운 길과 다리를 홀로그램으로 미리 보여주는 클라이언트 전용 모드",
   "environment": "client",
-  "entrypoints": { "client": ["dev.taesang.pathmaker.PathMaker"] },
+  "entrypoints": {
+    "client": [
+      "dev.taesang.pathmaker.PathMaker",
+      "dev.taesang.pathmaker.BridgeMaker"
+    ]
+  },
   "depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.4", "java": ">=25", "fabric-api": "*" }
 }
