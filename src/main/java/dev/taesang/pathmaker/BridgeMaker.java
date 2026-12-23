@@ -24,6 +24,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
@@ -454,7 +455,7 @@ public class BridgeMaker implements ClientModInitializer {
                 if (!same(want, would, BlockStateProperties.HALF) || !same(want, would, BlockStateProperties.SLAB_TYPE)
                         || !same(want, would, BlockStateProperties.AXIS)) continue;
                 if (mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, result).consumesAction()) {
-                    player.swing(InteractionHand.MAIN_HAND);
+                    player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
                     return;
                 }
             }
